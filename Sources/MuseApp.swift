@@ -117,6 +117,74 @@ private let kDarkPrePaintScript = """
 })();
 """
 
+// The web bottom sheet needs a drag past halfway to dismiss, which feels
+// heavy compared with native iOS sheets. A short downward swipe or flick
+// starting on the sheet's handle area closes it instead.
+private let kSheetSwipeScript = #"""
+(function(){
+  var startY = null, startT = 0, sheet = null, fired = false;
+  function findSheet(target, y){
+    var el = target;
+    while (el && el !== document.body) {
+      var r = el.getBoundingClientRect();
+      var pos = getComputedStyle(el).position;
+      if ((pos === 'fixed' || pos === 'absolute') &&
+          r.height > window.innerHeight * 0.4 &&
+          r.bottom > window.innerHeight - 80 &&
+          y - r.top >= 0 && y - r.top < 70) {
+        return el;
+      }
+      el = el.parentElement;
+    }
+    return null;
+  }
+  function closeSheet(){
+    if (fired) return;
+    fired = true;
+    ['keydown','keyup'].forEach(function(type){
+      document.dispatchEvent(new KeyboardEvent(type, {key:'Escape', code:'Escape', keyCode:27, bubbles:true}));
+    });
+    var overlay = document.querySelector('[data-radix-dialog-overlay],[data-vaul-overlay]');
+    if (overlay) { overlay.click(); return; }
+    var nodes = document.querySelectorAll('div');
+    for (var i = 0; i < nodes.length; i++) {
+      var el = nodes[i];
+      if (sheet && (el === sheet || el.contains(sheet))) continue;
+      var r = el.getBoundingClientRect();
+      if (getComputedStyle(el).position === 'fixed' &&
+          r.width >= window.innerWidth * 0.9 && r.height >= window.innerHeight * 0.9) {
+        el.click();
+        return;
+      }
+    }
+  }
+  document.addEventListener('touchstart', function(e){
+    fired = false;
+    sheet = null;
+    startY = null;
+    if (e.touches.length !== 1) return;
+    var t = e.touches[0];
+    sheet = findSheet(e.target, t.clientY);
+    if (sheet) { startY = t.clientY; startT = Date.now(); }
+  }, {passive:true, capture:true});
+  document.addEventListener('touchmove', function(e){
+    if (startY === null || !sheet || e.touches.length !== 1) return;
+    var dy = e.touches[0].clientY - startY;
+    if (dy > 10) e.preventDefault();
+    if (dy > 56) closeSheet();
+  }, {passive:false, capture:true});
+  document.addEventListener('touchend', function(e){
+    if (startY === null || !sheet) return;
+    var t = e.changedTouches[0];
+    var dy = t.clientY - startY;
+    var dt = Math.max(1, Date.now() - startT);
+    if (dy > 28 && dy / dt > 0.5) closeSheet();
+    startY = null;
+    sheet = null;
+  }, {passive:true, capture:true});
+})();
+"""#
+
 final class AppState: ObservableObject {
     @Published var isDark: Bool = UITraitCollection.current.userInterfaceStyle == .dark
     @Published var backgroundColor: UIColor = .systemBackground
@@ -162,6 +230,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         userContent.addUserScript(WKUserScript(source: kDarkPrePaintScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         userContent.addUserScript(WKUserScript(source: kThemeScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         userContent.addUserScript(WKUserScript(source: kFirstPaintScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        userContent.addUserScript(WKUserScript(source: kSheetSwipeScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         config.userContentController = userContent
         let webView = WKWebView(frame: UIScreen.main.bounds, configuration: config)
         webView.customUserAgent = kSafariUA
@@ -334,7 +403,9 @@ final class MuseWebViewController: UIViewController, WKNavigationDelegate, WKUID
         let dark = traitCollection.userInterfaceStyle == .dark
         let target: String? = dark ? "AppIconDark" : nil
         guard UIApplication.shared.alternateIconName != target else { return }
-        UIApplication.shared.setAlternateIconName(target) { _ in }
+        UIApplication.shared.setAlternateIconName(target) { error in
+            if let error { NSLog("Alternate icon switch failed: %@", error.localizedDescription) }
+        }
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -386,7 +457,7 @@ final class MuseWebViewController: UIViewController, WKNavigationDelegate, WKUID
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in self?.dismissSplash() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in self?.dismissSplash() }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
