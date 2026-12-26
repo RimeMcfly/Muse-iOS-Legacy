@@ -106,6 +106,17 @@ private let kFirstPaintScript = #"""
 })();
 """#
 
+private let kDarkPrePaintScript = """
+(function(){
+  if (!window.matchMedia || !window.matchMedia('(prefers-color-scheme: dark)').matches) return;
+  var style = document.createElement('style');
+  style.textContent = 'html,body{color-scheme:dark;background-color:#0c0e12;}';
+  (document.head || document.documentElement).appendChild(style);
+  document.documentElement.classList.add('dark');
+  document.documentElement.setAttribute('data-theme','dark');
+})();
+"""
+
 final class AppState: ObservableObject {
     @Published var isDark: Bool = UITraitCollection.current.userInterfaceStyle == .dark
     @Published var backgroundColor: UIColor = .systemBackground
@@ -121,7 +132,6 @@ struct MuseApp: App {
             MuseWebContainer(state: state)
                 .ignoresSafeArea(.all, edges: .bottom)
                 .background(Color(state.backgroundColor))
-                .preferredColorScheme(state.isDark ? .dark : .light)
         }
     }
 }
@@ -149,6 +159,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         prefs.allowsContentJavaScript = true
         config.defaultWebpagePreferences = prefs
         let userContent = WKUserContentController()
+        userContent.addUserScript(WKUserScript(source: kDarkPrePaintScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         userContent.addUserScript(WKUserScript(source: kThemeScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         userContent.addUserScript(WKUserScript(source: kFirstPaintScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         config.userContentController = userContent
@@ -159,6 +170,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         webView.backgroundColor = .clear
         webView.scrollView.backgroundColor = .clear
         webView.scrollView.contentInsetAdjustmentBehavior = .never
+        webView.underPageBackgroundColor = UIColor(named: "LaunchBackground") ?? .systemBackground
         webView.load(URLRequest(url: kMuseURL, timeoutInterval: 30))
         sharedWebView = webView
     }
@@ -257,23 +269,13 @@ final class MuseWebViewController: UIViewController, WKNavigationDelegate, WKUID
             splash.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             splash.trailingAnchor.constraint(equalTo: view.trailingAnchor)
         ])
-        let icon = UIImageView(image: UIImage(named: "LaunchIcon"))
-        icon.contentMode = .scaleAspectFit
-        icon.translatesAutoresizingMaskIntoConstraints = false
-        splash.addSubview(icon)
-        NSLayoutConstraint.activate([
-            icon.centerXAnchor.constraint(equalTo: splash.centerXAnchor),
-            icon.centerYAnchor.constraint(equalTo: splash.centerYAnchor),
-            icon.widthAnchor.constraint(equalToConstant: 96),
-            icon.heightAnchor.constraint(equalToConstant: 96)
-        ])
         let spinner = UIActivityIndicatorView(style: .medium)
         spinner.translatesAutoresizingMaskIntoConstraints = false
         spinner.startAnimating()
         splash.addSubview(spinner)
         NSLayoutConstraint.activate([
             spinner.centerXAnchor.constraint(equalTo: splash.centerXAnchor),
-            spinner.topAnchor.constraint(equalTo: icon.bottomAnchor, constant: 24)
+            spinner.centerYAnchor.constraint(equalTo: splash.centerYAnchor, constant: -30)
         ])
         let label = UILabel()
         label.text = isFirstLaunch
@@ -337,10 +339,12 @@ final class MuseWebViewController: UIViewController, WKNavigationDelegate, WKUID
               let b = (body["b"] as? NSNumber)?.doubleValue else { return }
         let color = UIColor(red: CGFloat(r / 255), green: CGFloat(g / 255), blue: CGFloat(b / 255), alpha: 1)
         let luminance = 0.299 * r + 0.587 * g + 0.114 * b
+        let systemDark = self.traitCollection.userInterfaceStyle == .dark
+        guard systemDark == (luminance < 128) else { return }
         DispatchQueue.main.async {
             self.view.backgroundColor = color
             self.state.backgroundColor = color
-            self.state.isDark = luminance < 128
+            self.state.isDark = systemDark
         }
     }
 
@@ -360,7 +364,7 @@ final class MuseWebViewController: UIViewController, WKNavigationDelegate, WKUID
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-        dismissSplash()
+        if !isFirstLaunch { dismissSplash() }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
