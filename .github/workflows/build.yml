@@ -1,0 +1,107 @@
+name: Build Muse IPA
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  workflow_dispatch:
+    inputs:
+      icon_url:
+        description: "可选：自定义图标/头像直链（留空则自动获取官方 Muse 图标）"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-15-intel
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Generate App Icon & Launch Assets
+        env:
+          MUSE_ICON_URL: ${{ inputs.icon_url }}
+        run: python3 scripts/make_icon.py
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode Project
+        run: xcodegen generate
+
+      - name: Build Unsigned App
+        run: |
+          xcodebuild -project MuseWrapper.xcodeproj \
+                     -scheme Muse \
+                     -configuration Release \
+                     -sdk iphoneos \
+                     -derivedDataPath build \
+                     CODE_SIGNING_ALLOWED=NO \
+                     CODE_SIGNING_REQUIRED=NO \
+                     build
+
+      - name: Package IPA
+        run: |
+          mkdir -p Payload
+          APP_PATH=$(find build -name "*.app" -type d | head -n 1)
+          echo "App: $APP_PATH"
+          cp -R "$APP_PATH" Payload/
+          zip -qry Muse-unsigned.ipa Payload
+          ls -lh Muse-unsigned.ipa
+
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Muse-unsigned
+          path: Muse-unsigned.ipa
+
+      - name: Create Release
+        if: startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v1.0.0' }}
+          name: Muse for Legacy iOS v1.0.0
+          files: Muse-unsigned.ipa
+          body: |
+            ## v1.0.2 更新说明 / Release Notes
+
+            ### 中文
+
+            **v1.0.2 修正**
+            - 图标源修正：上一版误抓了 muse.ai 的社交分享图（og-image），本版以 App Store 官方图标为准。
+            - 深色模式图标：新增深色版官方图标，深色模式下自动切换（iOS 16 无系统级深色图标，应用内检测外观切换 alternate icon）。
+            - 启动更快：首屏更早放行，并缓存上次画面作为启动占位，打开即见内容。
+
+            **启动体验优化（消除冷启动黑屏）**
+            - 新增原生 `UILaunchScreen` 配置（自适应浅/深色背景与居中圆角图标）及像素级衔接的加载占位层、顶部细进度条，首屏渲染后平滑淡出。
+            - 在 `AppDelegate` 启动期提前预热 `WKWebView` 并扩容共享 `URLCache`（32MB 内存 / 128MB 磁盘），同时开启渐进式渲染，缩短首屏白/黑屏等待时间。
+            - 重构主题色同步脚本：改为 `documentEnd` 注入、仅监听 `<head>` / `<html>` 属性并加入防抖去重与首帧绘制回调，降低启动期 JS 开销，同时自动适配状态栏反色。
+
+            **官方图标自动构建**
+            - `scripts/make_icon.py` 改为构建时自动从 `muse.ai`（`apple-touch-icon`）及 App Store 官方源抓取高清图标，在 CI 端生成 1024×1024 `AppIcon` 与启动页图标，仓库仍保持零二进制文件；抓取失败时自动回退至纯标准库绘制图标。
+            - `workflow_dispatch` 新增可选 `icon_url` 参数：受限于 iOS 沙盒与代码签名机制，系统不支持在运行时将桌面图标动态替换为任意网络图片；如需用个人头像等自定义图标，可在手动触发构建时传入图片直链，或在签名工具中替换。
+
+            下载 `Muse-unsigned.ipa` 后，用个人证书或自签工具（轻松签、全能签、Feather、巨魔商店）签名安装。
+
+            ---
+
+            ### English
+
+            **v1.0.2 fixes**
+            - Correct icon source: the previous build mistakenly used muse.ai's social-share image (og-image); this build uses the official App Store artwork.
+            - Dark-mode icon: added a dark variant of the official icon that switches automatically in dark mode (iOS 16 has no system dark icons, so the app syncs an alternate icon with the appearance).
+            - Faster startup: splash releases earlier and the last screen is cached as the launch placeholder.
+
+            **Faster Startup & No More Black Screen**
+            - Added a native `UILaunchScreen` (adaptive light/dark background + centered rounded icon) paired with a pixel-aligned splash overlay and a slim top progress bar that fades out smoothly upon first paint.
+            - Pre-warmed `WKWebView` inside `AppDelegate` with expanded `URLCache` (32 MB memory / 128 MB disk) and incremental rendering enabled to shorten cold-start latency.
+            - Optimized the theme-color sync script: moved injection to `atDocumentEnd`, restricted observers to `<head>` / `<html>` with debouncing and deduplication, added a one-shot first-paint hook, and synced iOS status bar text contrast automatically.
+
+            **Official Icon Build Pipeline**
+            - Updated `scripts/make_icon.py` to fetch the official Muse icon at build time (prioritizing `muse.ai` `apple-touch-icon` and App Store official artwork) and render both the 1024×1024 `AppIcon` and Launch Screen assets with zero binary files committed to the repo, falling back cleanly to a pure-stdlib generated icon if offline.
+            - Added an optional `icon_url` input to `workflow_dispatch`: because iOS does not allow replacing the Home Screen icon at runtime with arbitrary downloaded images (`setAlternateIconName` only supports statically bundled icons), you can supply a custom icon/avatar URL at build time or swap it during IPA signing.
+
+            Download `Muse-unsigned.ipa`, sign it with your own certificate or a sideloading tool (ESign, Feather, Sideloadly, TrollStore), and install.
