@@ -194,6 +194,7 @@ final class MuseWebViewController: UIViewController, WKNavigationDelegate, WKUID
     private let isFirstLaunch = !UserDefaults.standard.bool(forKey: "hasLaunchedBefore")
     private var progressView: UIProgressView!
     private var progressObservation: NSKeyValueObservation?
+    private var percentLabel: UILabel?
 
     init(state: AppState) {
         self.state = state
@@ -229,6 +230,9 @@ final class MuseWebViewController: UIViewController, WKNavigationDelegate, WKUID
         DispatchQueue.main.asyncAfter(deadline: .now() + (isFirstLaunch ? 20 : 5)) { [weak self] in
             self?.dismissSplash()
         }
+        NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.syncIconAppearance()
+        }
         if webView.url == nil {
             webView.load(URLRequest(url: kMuseURL, timeoutInterval: 30))
         }
@@ -253,7 +257,8 @@ final class MuseWebViewController: UIViewController, WKNavigationDelegate, WKUID
                 let progress = Float(webView.estimatedProgress)
                 self.progressView.setProgress(progress, animated: true)
                 self.progressView.alpha = progress > 0 && progress < 1 ? 1 : 0
-                if progress >= 0.2 && !self.isFirstLaunch { self.dismissSplash() }
+                self.percentLabel?.text = "\(Int(progress * 100))%"
+                if progress >= 0.35 { self.dismissSplash() }
             }
         }
     }
@@ -293,6 +298,17 @@ final class MuseWebViewController: UIViewController, WKNavigationDelegate, WKUID
             label.trailingAnchor.constraint(lessThanOrEqualTo: splash.trailingAnchor, constant: -24),
             label.topAnchor.constraint(equalTo: spinner.bottomAnchor, constant: 12)
         ])
+        let percent = UILabel()
+        percent.text = "0%"
+        percent.font = .monospacedDigitSystemFont(ofSize: 15, weight: .medium)
+        percent.textColor = .label
+        percent.translatesAutoresizingMaskIntoConstraints = false
+        splash.addSubview(percent)
+        NSLayoutConstraint.activate([
+            percent.centerXAnchor.constraint(equalTo: splash.centerXAnchor),
+            percent.topAnchor.constraint(equalTo: label.bottomAnchor, constant: 16)
+        ])
+        percentLabel = percent
         splashView = splash
         view.bringSubviewToFront(progressView)
     }
@@ -313,11 +329,17 @@ final class MuseWebViewController: UIViewController, WKNavigationDelegate, WKUID
     // MARK: - Dark / light app icon sync
 
     private func syncIconAppearance() {
-        guard UIApplication.shared.supportsAlternateIcons else { return }
+        guard UIApplication.shared.supportsAlternateIcons,
+              UIApplication.shared.applicationState == .active else { return }
         let dark = traitCollection.userInterfaceStyle == .dark
         let target: String? = dark ? "AppIconDark" : nil
         guard UIApplication.shared.alternateIconName != target else { return }
         UIApplication.shared.setAlternateIconName(target) { _ in }
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.syncIconAppearance() }
     }
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
@@ -364,7 +386,7 @@ final class MuseWebViewController: UIViewController, WKNavigationDelegate, WKUID
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-        if !isFirstLaunch { dismissSplash() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in self?.dismissSplash() }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
