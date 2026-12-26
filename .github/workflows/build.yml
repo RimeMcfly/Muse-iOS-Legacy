@@ -62,8 +62,8 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v1.0.0' }}
-          name: Muse for Legacy iOS v1.0.0
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v1.0.1' }}
+          name: Muse for Legacy iOS v1.0.1
           files: Muse-unsigned.ipa
           body: |
             ## v1.0.2 更新说明 / Release Notes
